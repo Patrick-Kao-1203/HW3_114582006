@@ -1,0 +1,10 @@
+torch>=2.1.0
+transformers>=4.38.0
+accelerate>=0.27.0
+pretty_midi>=0.2.10
+mido>=1.3.2
+numpy>=1.24.0
+pandas>=2.0.0
+scipy>=1.11.0
+matplotlib>=3.8.0
+anticipation @ git+https://github.com/jthickstun/anticipation.git
