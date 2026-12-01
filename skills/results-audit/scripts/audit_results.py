@@ -19,8 +19,8 @@ def main():
     parser.add_argument("--tex", default="paper/main.tex")
     args = parser.parse_args()
 
-    stats = {row["config"]: row for row in json.loads(Path(args.stats).read_text())}
-    tex = Path(args.tex).read_text()
+    stats = {row["config"]: row for row in json.loads(Path(args.stats).read_text(encoding="utf-8"))}
+    tex = Path(args.tex).read_text(encoding="utf-8")
 
     m = re.search(r"\\label\{tab:main_results\}.*?\\bottomrule", tex, re.S)
     if not m:

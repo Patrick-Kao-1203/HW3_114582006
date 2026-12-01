@@ -8,8 +8,8 @@ def main():
     args = parser.parse_args()
 
     tex_path = Path(args.tex)
-    tex = tex_path.read_text()
-    bib = Path(args.bib).read_text()
+    tex = tex_path.read_text(encoding="utf-8")
+    bib = Path(args.bib).read_text(encoding="utf-8")
 
     cited_keys = set()
     for grp in re.findall(r"\\cite[a-zA-Z]*\{([^}]+)\}", tex):

@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--sample-dir", default="data/sample_415")
     args = parser.parse_args()
 
-    cfg_data = json.loads(Path(args.config).read_text())
+    cfg_data = json.loads(Path(args.config).read_text(encoding="utf-8"))
     order = ["human_gt"] + [c["name"] for c in cfg_data["configs"]]
     df = pd.read_csv(args.results_csv, dtype={"song_id": str})
 
