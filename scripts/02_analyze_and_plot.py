@@ -104,8 +104,8 @@ def main():
     sample_dir = Path(args.sample_dir)
     cases = [
         ("(a) Human Ground Truth", sample_dir / "415_human.mid"),
-        ("(b) Greedy (Looping Failure)", sample_dir / "415_greedy_s42.mid"),
-        ("(c) T=0.6 + RepPenalty=1.2 (Tonality Collapse)", sample_dir / "415_T0.6_p0.95_rp120_s42.mid"),
+        ("(b) Greedy: high local repetition", sample_dir / "415_greedy_s42.mid"),
+        ("(c) T=0.6, rp=1.2: low scale coverage", sample_dir / "415_T0.6_p0.95_rp120_s42.mid"),
         ("(d) Candidate: T=1.2, top-p=0.95", sample_dir / "415_T1.2_p0.95_s42.mid"),
     ]
     if all(p.exists() for _, p in cases):
