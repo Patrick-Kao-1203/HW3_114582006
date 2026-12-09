@@ -63,12 +63,12 @@ def main():
 
     fig, axes = plt.subplots(1, 3, figsize=(13.5, 3.8))
     for ax, col, title, loc in [
-        (axes[0], "scale_consistency_mean", "Scale Consistency (Tonality)", "lower left"),
-        (axes[1], "rep_4gram_ratio_mean",   "4-gram Repetition (Looping)", "upper right"),
-        (axes[2], "human_dist_w1",          "Std. Wasserstein Dist. (Lower=Better)", "upper left"),
+        (axes[0], "scale_consistency_mean", "Scale Coverage", "lower left"),
+        (axes[1], "rep_4gram_ratio_mean",   "4-Gram Repetition Ratio", "upper right"),
+        (axes[2], "human_dist_w1",          "Aggregate Distance D (Lower=Better)", "upper left"),
     ]:
-        ax.plot(p95["T"], p95[col], marker="o", linewidth=2, label="top_p = 0.95 (Guardrail)")
-        ax.plot(p100["T"], p100[col], marker="s", linestyle="--", linewidth=2, label="top_p = 1.00 (No Guardrail)")
+        ax.plot(p95["T"], p95[col], marker="o", linewidth=2, label="top-p = 0.95")
+        ax.plot(p100["T"], p100[col], marker="s", linestyle="--", linewidth=2, label="top-p = 1.00")
         if col != "human_dist_w1":
             ax.axhline(h_row[col], color="green", linestyle=":", linewidth=1.8, label="Human GT")
         ax.set_xlabel("Temperature (T)")
@@ -85,9 +85,9 @@ def main():
 
     fig, axes = plt.subplots(1, 3, figsize=(13.5, 3.8))
     for ax, col, title, color in [
-        (axes[0], "scale_consistency_mean", "Scale Consistency Drop", "#1f77b4"),
-        (axes[1], "pitch_range_mean",       "Pitch Range Explosion (Semitones)", "#ff7f0e"),
-        (axes[2], "collapse_rate",          "Time-Freeze Collapse Rate", "#d62728"),
+        (axes[0], "scale_consistency_mean", "Scale Coverage", "#1f77b4"),
+        (axes[1], "pitch_range_mean",       "Pitch Range (Semitones)", "#ff7f0e"),
+        (axes[2], "collapse_rate",          "Note-Budget Exceedance Rate", "#d62728"),
     ]:
         ax.plot(rp_df["rp"], rp_df[col], marker="o", linewidth=2.2, color=color)
         if col in ["scale_consistency_mean", "pitch_range_mean"]:
@@ -106,7 +106,7 @@ def main():
         ("(a) Human Ground Truth", sample_dir / "415_human.mid"),
         ("(b) Greedy (Looping Failure)", sample_dir / "415_greedy_s42.mid"),
         ("(c) T=0.6 + RepPenalty=1.2 (Tonality Collapse)", sample_dir / "415_T0.6_p0.95_rp120_s42.mid"),
-        ("(d) T=1.2 + Top-p=0.95 (Recommended Sweet Spot)", sample_dir / "415_T1.2_p0.95_s42.mid"),
+        ("(d) Candidate: T=1.2, top-p=0.95", sample_dir / "415_T1.2_p0.95_s42.mid"),
     ]
     if all(p.exists() for _, p in cases):
         fig, axes = plt.subplots(4, 1, figsize=(10, 7.2), sharex=True)
