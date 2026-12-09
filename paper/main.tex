@@ -15,7 +15,8 @@
 \usepackage{subcaption}
 \usepackage{tabularx}
 \usepackage{placeins}
-\title{When Does Sampling Break Musicality? An Empirical Recipe for Decoding Strategies in Symbolic MIDI Generation}
+
+\title{Decoding Trade-Offs and Note-Budget Failures in Symbolic MIDI Continuation: An Empirical Case Study of an Arrival-Time Transformer}
 
 \author{
   Patrick Kao \\
@@ -23,73 +24,72 @@
   \texttt{114582006@cc.ncu.edu.tw}
 }
 
-\renewcommand{\shorttitle}{Decoding Strategies in Symbolic MIDI Generation}
+\renewcommand{\shorttitle}{Decoding Trade-Offs in Symbolic MIDI Continuation}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Autoregressive symbolic music Transformers inherit decoding heuristics---such as greedy search, temperature scaling, nucleus (top-$p$) sampling, and repetition penalty---directly from natural language generation. However, tonal music exhibits fundamentally different token statistics from text: a piece naturally reuses a small diatonic pitch set across dense polyphonic events. In this paper, we present a controlled empirical evaluation of 12 decoding configurations across 20 pop piano prompts from the POP909 dataset ($680$ total continuations across three fixed random seeds) using the pretrained Anticipatory Music Transformer (\texttt{music-small-800k}). Measuring six objective musicality metrics alongside standardized Wasserstein distance ($W_1$) to human ground truth and hard generation collapse rates, we establish three key findings: (1)~temperature scaling exhibits a sharp U-shaped trade-off, with a sweet spot at $T \in [1.0, 1.2]$ and $\text{top-}p = 0.95$ ($0\%$ collapse, $W_1 = 0.477$ at $T=1.2$); (2)~nucleus sampling acts as a critical guardrail that prevents high-temperature pitch-range explosion ($58.7$ vs.\ $76.5$ semitones at $T=1.5$) and eliminates low-probability time-freeze failures; and (3)~applying standard text-style note-slot repetition penalty causes catastrophic musical breakdown even at mild strength ($\text{rp}=1.05$), collapsing scale consistency from $0.989$ to $0.711$ and triggering up to $33.3\%$ time-freeze collapse at $\text{rp} \ge 1.10$. We distill these findings into a concise, reproducible decoding recipe for symbolic music practitioners.
+Autoregressive symbolic music Transformers routinely inherit decoding heuristics---such as greedy search, temperature scaling, nucleus (top-$p$) sampling, and repetition penalty---from natural language generation. In this exploratory case study, we evaluate 12 decoding configurations across 20 fixed POP909 pop-piano prompts ($680$ continuation attempts: $20$ greedy and $660$ stochastic across three seeds) using the pretrained Anticipatory Music Transformer (\texttt{music-small-800k}) over an $8\text{ s}$ prompt and $16\text{ s}$ horizon. Alongside six descriptive features, note-budget exceedances under a $400$-note safety cap, and their mean standardized marginal Wasserstein distance ($D$), we perform song-cluster bootstrap uncertainty estimation ($1{,}000$--$5{,}000$ replicates) and leave-one-metric-out sensitivity checks. Four findings emerge: (1)~at $T=0.6, \text{top-}p=0.95$, adding a windowed note-token repetition penalty ($\text{rp}=1.05$) lowers paired valid-only scale coverage by $0.266$ ($\Delta = -0.266$, $95\%$ CI $[-0.300, -0.222]$), while $\text{rp}\in\{1.10, 1.20\}$ each produce $33.3\%$ ($20/60$; CI $[20.0\%, 46.7\%]$) note-budget exceedances; (2)~at high temperature ($T=1.5$), nucleus truncation ($\text{top-}p=0.95$) curbs paired pitch-range expansion by $17.85$ semitones (CI $[11.58, 24.43]$) and reduces $D$ by $0.684$ (CI $[0.461, 0.935]$); (3)~the lowest conditional distance ($D=0.418$ at $T=1.0, \text{top-}p=1.00$, $1/60$ exceedances) and the lowest zero-exceedance candidate ($D=0.477$ at $T=1.2, \text{top-}p=0.95$, $0/60$ exceedances) are not statistically distinguishable on $D$ ($\Delta D = 0.059$, CI $[-0.108, 0.283]$); and (4)~aggregate distance $D$ is strongly sensitive to reference normalization and valid-only filtering---for example, local 4-gram repetition accounts for $89.6\%$ of greedy's $D$---requiring joint inspection of per-feature metrics and failure rates.
 \end{abstract}
 
 \keywords{Symbolic Music Generation \and MIDI \and Decoding Strategies \and Nucleus Sampling \and Repetition Penalty}
 
 \section{Introduction}
-Pretrained autoregressive Transformers have made high-quality symbolic (MIDI) music continuation accessible without training from scratch \citep{huang2020pop,thickstun2024anticipatory}. Despite rapid architectural progress, inference-time decoding in symbolic music remains largely guided by informal defaults borrowed from large language models (LLMs), such as greedy decoding, temperature scaling, nucleus (top-$p$) sampling \citep{holtzman2020curious}, and repetition penalties \citep{keskar2019ctrl}.
+Pretrained autoregressive Transformers enable symbolic (MIDI) music continuation without training from scratch \citep{huang2020pop,thickstun2024anticipatory}. Inference-time decoding frequently adapts heuristics from text language models, including greedy decoding, temperature scaling, nucleus (top-$p$) sampling \citep{holtzman2020curious}, and repetition penalties \citep{keskar2019ctrl}. Prior work on symbolic melodies has already shown that truncation effects depend on model calibration \citep{bjare2023exploring}; accordingly, our study is not the first evaluation of music sampling strategies.
 
-Directly transferring text decoding heuristics to symbolic music rests on an untested assumption: that musical tokens behave like natural language tokens. In reality, tonal piano music relies on recurring diatonic pitch classes (typically 7 of 12 semitones) and structured rhythmic motifs, while event-based music Transformers encode each note as a tightly coupled multi-token tuple (onset time, duration, and pitch/instrument) \citep{thickstun2024anticipatory}. Suppressing recently generated tokens or leaving the probability tail unclipped may therefore distort musical structure in ways that do not occur in prose.
+Instead, we ask a scoped empirical question: \emph{Within a fixed pretrained arrival-time Transformer and a short pop-piano continuation protocol, how do temperature, nucleus truncation, and a windowed note-token repetition penalty affect descriptive musical statistics, distributional proximity to human references, and completion under a fixed note budget?}
 
-This work asks a tightly scoped empirical question: \emph{How do temperature, nucleus top-$p$, and note-slot repetition penalty govern the trade-off between tonal/rhythmic stability, structural diversity, and generation reliability in symbolic MIDI continuation, and what concrete decoding recipe best approximates human ground truth?}
-
-We conduct a systematic, fully reproducible evaluation of 12 decoding configurations on 20 pop piano prompts from POP909 \citep{wang2020pop909} across three fixed random seeds ($680$ AI continuations plus $20$ human references). Our study yields three actionable findings:
-\begin{itemize}
-    \item \textbf{U-shaped temperature trade-off:} Greedy and low-temperature decoding ($T \le 0.8$) maintain high scale consistency ($\ge 0.981$) but suffer from severe degenerate looping ($25.0\%$--$53.5\%$ 4-gram repetition vs.\ $0.5\%$ in human music) and occasional premature silence ($3.3\%$--$5.0\%$). The optimal operating region lies at $T \in [1.0, 1.2]$ with $\text{top-}p = 0.95$.
-    \item \textbf{Nucleus sampling as a guardrail:} Removing $\text{top-}p$ truncation ($\text{top-}p = 1.00$) introduces a $1.7\%$ time-freeze collapse rate even at $T=1.0$ and worsens standardized distributional distance to human music by $42\%$ at $T=1.5$ ($W_1 = 2.308$ vs.\ $1.624$).
-    \item \textbf{Catastrophic repetition-penalty cliff:} Applying even a mild note-slot repetition penalty ($\text{rp} = 1.05$) destroys diatonic structure (scale consistency drops from $0.989$ to $0.711$; pitch-class entropy approaches the $3.585$-bit chromatic uniform ceiling) and induces a $33.3\%$ time-freeze collapse rate at $\text{rp} \ge 1.10$.
-\end{itemize}
+We emphasize two distinctions. First, repeated \emph{note tokens} (exact pitch/instrument IDs), repeated \emph{pitch classes}, and repeated \emph{musical motifs} are distinct; our penalty modifies only note-token logits. Second, matching descriptive statistics does not establish perceptual musicality \citep{yang2020evaluation}. Across $680$ continuation attempts on $20$ fixed POP909 prompts \citep{wang2020pop909}, supported by song-cluster bootstrap intervals and sensitivity diagnostics, we highlight four ordered takeaways:
+\begin{enumerate}
+  \item \textbf{Severe degradation under low-temperature note-token penalty:} At $T=0.6, \text{top-}p=0.95$, windowed note-token penalty ($\text{rp}=1.05$) sharply reduces paired scale coverage ($-0.266$, $95\%$ CI $[-0.300, -0.222]$) and expands pitch range ($+31.10$ semitones), while $\text{rp}\in\{1.10, 1.20\}$ elevate $400$-note budget exceedances to $33.3\%$ ($20/60$).
+  \item \textbf{High-temperature nucleus stabilization:} At $T=1.5$, $\text{top-}p=0.95$ prevents extreme pitch-range expansion ($58.7$ vs.\ $76.5$ semitones; paired difference $17.85$, CI $[11.58, 24.43]$) and significantly improves $D$ ($1.624$ vs.\ $2.308$; $\Delta D = 0.684$, CI $[0.461, 0.935]$).
+  \item \textbf{Indistinguishable top operating points with distinct failure profiles:} Untruncated $T=1.0$ achieves the lowest conditional $D$ ($0.418$, $1/60$ exceedances), whereas $T=1.2, \text{top-}p=0.95$ achieves the lowest $D$ among configurations with $100\%$ valid outputs and $0/60$ exceedances ($0.477$). Their distance difference ($\Delta D = 0.059$, CI $[-0.108, 0.283]$) cannot distinguish the two settings statistically.
+  \item \textbf{Sensitivity of standardized aggregate metrics:} Because $D$ divides each marginal Wasserstein distance by the reference sample standard deviation, low-variance reference features dominate the composite score---$\text{Rep}_4$ alone contributes $89.6\%$ of \texttt{greedy}'s $D$ ($7.840 \rightarrow 0.978$ when omitted). Aggregate scores must therefore be interpreted alongside per-feature distributions and failure rates.
+\end{enumerate}
 
 \section{Related Work}
-\paragraph{Autoregressive Symbolic Music Models.}
-Modern symbolic music models serialize polyphonic MIDI into discrete event sequences, such as beat-based REMI tokens \citep{huang2020pop} or arrival-time event triplets in the Anticipatory Music Transformer \citep{thickstun2024anticipatory}. Unlike tokenizers with tens of thousands of lexical subwords, arrival-time music models predict structured $(\text{time}, \text{duration}, \text{note})$ triplets inside a constrained temporal horizon, making slot-level logit interventions structurally distinct from text decoding.
+\paragraph{Autoregressive Symbolic Music Representations.}
+Symbolic music Transformers serialize polyphonic MIDI into discrete event streams, such as beat-aligned REMI tokens \citep{huang2020pop} or arrival-time event triplets in the Anticipatory Music Transformer \citep{thickstun2024anticipatory}. In arrival-time modeling, each note is emitted as a coupled $(\text{time}, \text{duration}, \text{note})$ triplet within a bounded temporal horizon, making slot-level logit interventions structurally distinct from subword text decoding.
 
-\paragraph{Decoding Degeneration and Objective Music Evaluation.}
-In natural language generation, \citet{holtzman2020curious} showed that maximization-based decoding (greedy/beam search) leads to repetitive loops, motivating nucleus (top-$p$) sampling, while \citet{keskar2019ctrl} introduced repetition penalties to discourage token reuse. In symbolic music, objective quality is commonly evaluated by comparing distributional statistics of pitch, tonality, and rhythm against human corpora \citep{yang2020evaluation}. However, systematic ablations quantifying where standard LLM decoding controls fail—especially failure modes such as tonal breakdown and time-freeze collapse—remain scarce in practical benchmarks.
+\paragraph{Sampling Strategies and Objective Evaluation.}
+In text generation, \citet{holtzman2020curious} linked maximization decoding to repetitive degeneration and introduced nucleus sampling, while \citet{keskar2019ctrl} introduced repetition-penalized decoding. In symbolic music, \citet{bjare2023exploring} compared ancestral, nucleus, and typical sampling on Irish folk melodies across calibrated and degraded models using objective and subjective measures, demonstrating that truncation benefits depend on model calibration. \citet{thickstun2024anticipatory} likewise selected $\text{top-}p=0.95$ after inspecting candidate thresholds. Our narrower case study extends this literature to polyphonic pop-piano continuations, windowed note-token repetition penalties, note-budget completion failures, and cluster-level sensitivity diagnostics. Following \citet{yang2020evaluation}, we treat distributional descriptors as reproducible diagnostic tools rather than complete proxies for perceptual quality.
 
 \section{Experimental Setup}
+Code, configuration files, raw CSV logs, reanalysis scripts, and automated verification skills are available at \url{https://github.com/Patrick-Kao-1203/HW3_114582006}.
+
 \paragraph{Dataset and Prompt Protocol.}
-We use the publicly available POP909 pop piano MIDI dataset \citep{wang2020pop909}. Using a fixed sampling seed (\texttt{2026}), we draw $N = 20$ non-drum piano pieces that contain at least four valid notes in both the conditioning window ($0$--$8\text{ s}$) and the evaluation window ($8$--$24\text{ s}$). For each piece, the first $8\text{ s}$ serve as the conditioning prompt, and the model generates a $16\text{ s}$ continuation ($8$--$24\text{ s}$). The original $8$--$24\text{ s}$ segment of each piece forms the \texttt{human\_gt} reference distribution.
+We use a fixed list of $N = 20$ non-drum piano pieces from POP909 \citep{wang2020pop909} (song-selection seed \texttt{2026}), where each piece contains at least four valid notes in both the conditioning window ($0$--$8\text{ s}$) and reference window ($8$--$24\text{ s}$). Notes starting before $8\text{ s}$ form the conditioning prompt (with ends clipped at $8\text{ s}$), and the model generates a $16\text{ s}$ continuation ($8$--$24\text{ s}$). The original $8$--$24\text{ s}$ segments form the $20$ \texttt{human\_gt} references. The released inference script consumes this fixed piece list directly.
 
-\paragraph{Model and Triplet-Aware Decoding Controls.}
-We evaluate the pretrained \texttt{stanford-crfm/music-small-800k} GPT-2 model \citep{thickstun2024anticipatory} in FP16 inference mode without fine-tuning. Because the model emits each note as a 3-slot triplet $(\text{time}, \text{duration}, \text{note})$, we apply temperature scaling ($z / T$) and nucleus truncation ($\text{top-}p$) after slot validity masking, and restrict repetition penalty \citep{keskar2019ctrl} strictly to the note slot ($i=2$) over the most recent $32$ generated notes so that temporal advancement logits ($i=0$) are never directly penalized.
+\paragraph{Model and Triplet-Aware Decoder Intervention.}
+We evaluate the pretrained \texttt{stanford-crfm/music-small-800k} checkpoint \citep{thickstun2024anticipatory} in FP16 CUDA inference mode without fine-tuning. Each note comprises three sequential slots $(\text{time}, \text{duration}, \text{note})$. After applying upstream slot-validity masks, our windowed repetition penalty \citep{keskar2019ctrl} operates strictly on the note slot ($i=2$), prior to temperature scaling ($z / T$) and nucleus truncation ($\text{top-}p$). For each distinct note token $v$ in the most recent $32$ note positions of retained history (which can include prompt notes early in continuation), logits are transformed as $z'_v = z_v / \text{rp}$ if $z_v > 0$ and $z'_v = z_v \cdot \text{rp}$ if $z_v \le 0$. This downweights recently observed note-token IDs rather than prohibiting them, and does not directly penalize time-slot logits ($i=0$).
 
-\paragraph{Configurations, Seeds, and Collapse Cutoff.}
-We test 12 configurations organized into four groups: (A)~deterministic baseline (\texttt{greedy}, $1$ seed); (B)~temperature sweep with nucleus guardrail ($\text{top-}p=0.95$, $T \in \{0.6, 0.8, 1.0, 1.2, 1.5\}$); (C)~untruncated temperature ablation ($\text{top-}p=1.00$, $T \in \{1.0, 1.3, 1.5\}$); and (D)~note-slot repetition penalty sweep at $T=0.6, \text{top-}p=0.95$ ($\text{rp} \in \{1.05, 1.10, 1.20\}$). Every stochastic configuration is run with three fixed seeds (\texttt{42}, \texttt{123}, \texttt{2026}), yielding $60$ samples per stochastic setting and $680$ AI generations overall. During preliminary pilot runs, we discovered that penalized decoding can enter an infinite \emph{time-freeze collapse}, emitting notes without advancing musical time. We therefore enforce a hard safety cutoff of $400$ generated notes per $16\text{ s}$ segment ($>4.7\times$ the human mean density); any run exceeding this limit is aborted and recorded as a collapse.
+\paragraph{Configurations, Seeds, and Operational Failure Criteria.}
+We perform exploratory comparisons (not a fully crossed factorial grid) across 12 configurations: (A)~\texttt{greedy} ($1$ run/song, $20$ attempts); (B)~temperature sweep with $\text{top-}p=0.95$ ($T \in \{0.6, 0.8, 1.0, 1.2, 1.5\}$); (C)~untruncated ablation with $\text{top-}p=1.00$ ($T \in \{1.0, 1.3, 1.5\}$); and (D)~windowed note-token repetition penalty sweep at $T=0.6, \text{top-}p=0.95$ ($\text{rp} \in \{1.05, 1.10, 1.20\}$). Each stochastic setting uses three fixed seeds (\texttt{42}, \texttt{123}, \texttt{2026}), yielding $20 + 11 \times 60 = 680$ total AI attempts.
 
-\paragraph{Evaluation Metrics.}
-Using \texttt{pretty\_midi} \citep{raffel2014intuitive}, we evaluate each $8$--$24\text{ s}$ segment on six musicality metrics and two reliability metrics:
-\begin{enumerate}
-    \item \textbf{Valid Rate \& Collapse Rate:} Fraction of segments yielding $\ge 4$ notes without collapsing, and fraction triggering the $400$-note time-freeze cutoff. (Segments with $< 4$ notes and no collapse reflect premature silence.)
-    \item \textbf{Note Density (ND):} Notes per second ($\text{notes/s}$).
-    \item \textbf{Pitch-Class Entropy ($H_{\text{pc}}$):} Shannon entropy (bits) over the 12 chromatic pitch classes ($\max = \log_2 12 \approx 3.585$).
-    \item \textbf{Scale Consistency (SC):} Maximum proportion of notes fitting any of the 24 major/minor diatonic scales.
-    \item \textbf{Pitch Range (PR):} Span between highest and lowest MIDI pitch (semitones).
-    \item \textbf{Groove Consistency (GC):} Mean Hamming similarity of 16-bin onset grids across adjacent $2\text{ s}$ windows.
-    \item \textbf{4-Gram Repetition Ratio ($\text{Rep}_4$):} $1 - |\text{unique 4-grams}| / |\text{all 4-grams}|$ over quantized $(\text{pitch}, \text{duration})$ pairs, directly measuring degenerate looping.
-    \item \textbf{Standardized Human Distance ($W_1$):} Mean 1D Wasserstein distance between a configuration's valid outputs and \texttt{human\_gt} across all six musicality metrics, normalized by the human standard deviation of each metric (lower is closer to human distributions).
-\end{enumerate}
+Following an early pilot run on piece \texttt{413} that entered a runaway dense-generation loop and exhausted GPU memory, we impose a hard cap of $400$ patched note-generation steps per $16\text{ s}$ continuation ($>4.7\times$ the reference mean density). Aborted runs are logged as \emph{note-budget exceedances} (Excd.). Because the main aggregate CSV logs record only the cutoff flag rather than per-step onset trajectories, high event density and sustained temporal stalling cannot be separated from the CSV logs alone; we therefore supplement the aggregate results with targeted event-level traces in Section~4.1. Completed runs with fewer than $4$ notes in $[8, 24)\text{ s}$ are labeled \emph{insufficient-note outputs}.
+
+\paragraph{Descriptive Features, Aggregate Distance, and Cluster Bootstrap.}
+Using \texttt{pretty\_midi} \citep{raffel2014intuitive}, we extract non-drum notes with onsets in $[8, 24)\text{ s}$ (sorted by onset then pitch) and compute six features: (1)~\textbf{Note Density (ND)} ($\text{notes/s}$); (2)~\textbf{Pitch-Class Entropy ($H_{\text{pc}}$)} (bits, $\max \approx 3.585$); (3)~\textbf{Scale Coverage / Consistency (SC)}, the maximum note proportion covered by any transposed major or natural-minor template (which does not enforce prompt-key adherence and shares templates across relative major/minor pairs); (4)~\textbf{Pitch Range (PR)} (semitones); (5)~\textbf{Groove Consistency (GC)}, mean Hamming similarity across adjacent fixed $2\text{ s}$, 16-bin onset grids (second-based rather than beat-aligned); and (6)~\textbf{4-Gram Repetition Ratio ($\text{Rep}_4$)} over quantized $(\text{pitch}, \text{duration})$ pairs ($0.1\text{ s}$ rounding).
+
+Letting $H_m$ denote the empirical reference distribution ($N=20$) for feature $m$, $G_{c,m}$ the distribution over \emph{valid} outputs of configuration $c$, and $s_m$ the sample standard deviation of $H_m$, we compute the standardized marginal distance aggregate:
+\[
+  D(c) = \frac{1}{6} \sum_{m=1}^{6} \frac{W_1(H_m, G_{c,m})}{\max(s_m, 10^{-6})}.
+\]
+Thus $D$ averages six standardized 1D marginal distances (conditional on validity), ignoring cross-feature covariance. To quantify uncertainty without treating $60$ song--seed runs as $60$ independent songs, we apply song-cluster percentile bootstrapping (seed \texttt{2026}): for $D$ and $\Delta D$, we draw $1{,}000$ resamples of $20$ song clusters (retaining all seeds and corresponding references, with original $s_m$ fixed); for paired feature contrasts, we retain song--seed pairs valid under both configurations, average differences within each song, and compute $5{,}000$ song-cluster bootstrap replicates. These exploratory intervals are unadjusted for multiplicity; empirical cluster intervals of $[0,0]$ in zero-event configurations do not imply zero true failure risk.
 
 \section{Results and Analysis}
 
-Table~\ref{tab:main_results} summarizes all 12 configurations alongside the human ground truth. Figure~\ref{fig:pianoroll} illustrates qualitative piano-roll continuations on a representative prompt (POP909 piece \texttt{415}, seed \texttt{42}), clearly contrasting looping, tonal collapse, and balanced musical progression.
+Table~\ref{tab:main_results} summarizes descriptive metrics across all 12 configurations, while Table~\ref{tab:contrasts} reports key song-cluster bootstrap contrasts. Figure~\ref{fig:pianoroll} shows qualitative piano-roll continuations on POP909 piece \texttt{415} (seed \texttt{42}).
 
 \begin{table}[t]
 \centering
-\caption{Quantitative comparison across 20 POP909 prompts ($N=20$ for \texttt{human\_gt}/\texttt{greedy}; $N=60$ across 3 seeds for all stochastic settings). Metrics are reported as $\text{mean} \pm \text{std}$ over valid generations. Bold indicates the best stochastic configuration on standardized human distance ($W_1$) with $0\%$ collapse (and overall lowest $W_1$ underlined).}
+\caption{Descriptive results across 20 fixed POP909 prompts ($N=20$ attempts for \texttt{human\_gt}/\texttt{greedy}; $N=60$ pooled song--seed attempts across 3 seeds for stochastic settings). Feature summaries ($\text{mean} \pm \text{std}$) and $D$ condition on valid outputs. Excd.\ denotes $400$-note budget exceedances. Bold marks the lowest $D$ with $100\%$ valid outputs and $0\%$ exceedances; underline marks the lowest conditional $D$ overall.}
 \label{tab:main_results}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccccccc}
 \toprule
-Configuration & Valid (\%) & Coll. (\%) & ND ($\text{s}^{-1}$) & $H_{\text{pc}}$ (bits) & SC & PR (st) & GC & $\text{Rep}_4$ & $W_1$ ($\downarrow$) \\
+Configuration & Valid (\%) & Excd. (\%) & ND ($\text{s}^{-1}$) & $H_{\text{pc}}$ (bits) & SC & PR (st) & GC & $\text{Rep}_4$ & $D$ ($\downarrow$) \\
 \midrule
 \texttt{human\_gt} & 100.0 & 0.0 & $5.25 \pm 1.58$ & $2.61 \pm 0.14$ & $0.983 \pm 0.022$ & $41.1 \pm 7.6$ & $0.567 \pm 0.171$ & $0.005 \pm 0.013$ & 0.000 \\
 \midrule
@@ -113,70 +113,96 @@ Configuration & Valid (\%) & Coll. (\%) & ND ($\text{s}^{-1}$) & $H_{\text{pc}}$
 }
 \end{table}
 
+\begin{table}[t]
+\centering
+\small
+\caption{Selected song-cluster bootstrap contrasts (A minus B; $95\%$ percentile intervals, unadjusted for multiplicity). Feature contrasts average matched valid song--seed pairs within each song before equal-weight song averaging ($5{,}000$ replicates); $\Delta D$ uses $1{,}000$ synchronized song-cluster draws with fixed reference scaling.}
+\label{tab:contrasts}
+\begin{tabular}{llrrl}
+\toprule
+Comparison ($A - B$) & Outcome & Difference & $95\%$ Cluster CI & Pairs / Songs \\
+\midrule
+$T=0.6, p=0.95$: $\text{rp}=1.05 - 1.00$ & Scale Coverage (SC) & $-0.266$ & $[-0.300,\ -0.222]$ & $52 / 19$ \\
+$T=0.6, p=0.95$: $\text{rp}=1.05 - 1.00$ & Pitch Range (st) & $+31.10$ & $[+25.15,\ +37.36]$ & $52 / 19$ \\
+$T=0.6, p=0.95$: $\text{rp}=1.05 - 1.00$ & $H_{\text{pc}}$ (bits) & $+0.978$ & $[+0.810,\ +1.153]$ & $52 / 19$ \\
+\midrule
+$T=1.5$: $p=1.00 - p=0.95$ & Aggregate Distance ($D$) & $+0.684$ & $[+0.461,\ +0.935]$ & --- \\
+$T=1.5$: $p=1.00 - p=0.95$ & Pitch Range (st) & $+17.85$ & $[+11.58,\ +24.43]$ & $60 / 20$ \\
+$T=1.5$: $p=1.00 - p=0.95$ & Note Density ($\text{s}^{-1}$) & $-1.42$ & $[-1.83,\ -1.00]$ & $60 / 20$ \\
+$T=1.5$: $p=1.00 - p=0.95$ & Groove Consistency (GC) & $+0.081$ & $[+0.056,\ +0.108]$ & $60 / 20$ \\
+\midrule
+$(T=1.2, p=0.95) - (T=1.0, p=1.00)$ & Aggregate Distance ($D$) & $+0.059$ & $[-0.108,\ +0.283]$ & --- \\
+$(T=1.2, p=0.95) - (T=1.0, p=1.00)$ & Scale Coverage (SC) & $-0.007$ & $[-0.024,\ +0.009]$ & $59 / 20$ \\
+$(T=1.2, p=0.95) - (T=1.0, p=1.00)$ & Pitch Range (st) & $-0.28$ & $[-2.17,\ +1.35]$ & $59 / 20$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \begin{figure}[t]
-    \centering
-    \includegraphics[width=\textwidth]{figures/fig1_pianoroll_cases.pdf}
-    \caption{Piano-roll continuations for POP909 piece \texttt{415} (seed \texttt{42}; conditioning prompt $0$--$8\text{ s}$ left of the dashed line). (a) Human reference develops naturally; (b) Greedy traps the piece in a repeating motif; (c) Note-slot repetition penalty ($\text{rp}=1.2$) triggers immediate chromatic dispersion and register jumps; (d) Recommended sweet spot ($T=1.2, \text{top-}p=0.95$) preserves tonal coherence without looping.}
-    \label{fig:pianoroll}
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_pianoroll_cases.pdf}
+  \caption{Piano-roll continuations for POP909 piece \texttt{415} (seed \texttt{42}; conditioning prompt $0$--$8\text{ s}$ left of the dashed line). (a) Human reference; (b) Greedy decoding enters a repeating local motif; (c) Windowed note-token repetition penalty ($\text{rp}=1.20$) exhibits chromatic dispersion and wide register jumps; (d) Zero-exceedance candidate ($T=1.2, \text{top-}p=0.95$) preserves tonal coherence with low local duplication.}
+  \label{fig:pianoroll}
 \end{figure}
 
-\subsection{Temperature Trade-Off and the Nucleus Guardrail}
-Figure~\ref{fig:temp_guardrail} plots the temperature sweep with and without nucleus truncation. Under \texttt{greedy} and low temperatures ($T \le 0.8$), the model achieves superficially high scale consistency ($0.981$--$0.989$) yet collapses into mechanical looping: \texttt{greedy} reaches $\text{Rep}_4 = 0.535$ ($>100\times$ human), compressing pitch-class entropy to $2.24\text{ bits}$ and producing the worst human distance ($W_1 = 7.840$). Moreover, low-temperature settings exhibit a $3.3\%$--$5.0\%$ premature silence rate (valid rate $95.0\%$--$96.7\%$ with $0\%$ collapse), where conservative decoding stalls output altogether.
+\subsection{Low-Temperature Windowed Note-Token Penalty}
+Our strongest and most consistent failure signal occurs under the windowed note-token repetition penalty at $T=0.6, \text{top-}p=0.95$ (Figure~\ref{fig:rep_cliff}). Even a mild penalty ($\text{rp}=1.05$) reduces paired valid-only scale coverage by $0.266$ (CI $[-0.300, -0.222]$), widens pitch range by $+31.10$ semitones (CI $[+25.15, +37.36]$), pushes pitch-class entropy to $3.43\text{ bits}$ (near the $3.585$-bit chromatic ceiling), and triggers $8.3\%$ ($5/60$; CI $[1.7\%, 16.7\%]$) note-budget exceedances alongside $5.0\%$ insufficient-note outputs. At $\text{rp}=1.10$ and $\text{rp}=1.20$, note-budget exceedances rise to $33.3\%$ ($20/60$; CI $[20.0\%, 46.7\%]$) while valid outputs exhibit elevated note densities ($7.49$--$7.61\text{ s}^{-1}$).
 
-Increasing temperature to $T \in [1.0, 1.2]$ with $\text{top-}p = 0.95$ resolves both failures simultaneously: valid rate reaches $100\%$, looping falls to human-like levels ($\text{Rep}_4 = 0.007$ at $T=1.2$), and $W_1$ drops sharply to $0.477$. Beyond $T=1.2$, tonal structure degrades rapidly ($W_1 = 1.624$ at $T=1.5$).
-
-Comparing $\text{top-}p = 0.95$ against untruncated sampling ($\text{top-}p = 1.00$) exposes a dual guardrail effect. At high temperature ($T=1.5$), removing $\text{top-}p$ expands pitch range from $58.7$ to $76.5$ semitones, drops note density to $3.49\text{ s}^{-1}$, and worsens $W_1$ by $42\%$ ($1.624 \rightarrow 2.308$). Note also that the elevated groove consistency at \texttt{T1.5\_p1.00} ($0.637$) is a sparsity artifact: sparse onset grids share many empty time bins. Even at $T=1.0$, although \texttt{T1.0\_p1.00} achieves the lowest conditional distance ($W_1 = 0.418$), it incurs a $1.7\%$ time-freeze collapse rate ($1/60$), whereas $\text{top-}p = 0.95$ maintains $0\%$ collapse across every temperature tested.
+A candidate explanation is that downweighting recently emitted note identities disrupts tonal harmonic continuations, pushing the autoregressive context out of distribution and affecting downstream time-slot predictions. Because CSV auditing also reveals identical failure flags across all $60$ song--seed pairs and identical six-feature vectors on $31/40$ mutually valid pairs between $\text{rp}=1.10$ and $\text{rp}=1.20$, we conducted targeted event-level trace diagnostics on representative prompts (\texttt{results/reanalysis/diagnostic\_traces.json}). First, at baseline ($T=1.0, \text{top-}p=0.95, \text{rp}=1.0$ on piece \texttt{415}, seed \texttt{42}), our patched sampler matches the upstream \texttt{anticipation} sampler bit-for-bit across all $375$ tokens ($125$ triplets; identical SHA-256 prefix \texttt{0d58b2020632745e}). Second, tracing $\text{rp}=1.10$ vs.\ $\text{rp}=1.20$ confirms \emph{low-temperature nucleus truncation saturation} rather than a parameter-passing bug: on \texttt{415}/seed~\texttt{42}, both runs emit identical $117$-note sequences (prefix \texttt{8608e68802fa7ef5}) because penalized note tokens survive inside the $\text{top-}p=0.95$ nucleus on only $1/117$ steps ($99.1\%$ fully truncated at $\text{rp}=1.10$), whereas on \texttt{413}/seed~\texttt{2026} the two runs diverge at note step $55$ (finishing at $122$ vs.\ $91$ notes; $1/122$ and $1/91$ surviving steps). Third, pre-abort traces clarify the budget-exceedance mechanism: on \texttt{rp110} (\texttt{413}/seed~\texttt{42}), generation does not halt at a single timestamp permanently, but instead enters extreme zero-$\Delta t$ simultaneous-onset stacking, emitting $400$ notes within $6.49\text{ s}$ ($61.6\text{ notes/s}$; $92.7\%$ zero-$\Delta t$ steps; only $0.78\text{ s}$ elapsed across the final $50$ notes). By contrast, the sole untruncated $T=1.0$ exceedance (\texttt{240}/seed~\texttt{2026}) progresses to $23.87\text{ s}$---just $0.13\text{ s}$ short of the $24\text{ s}$ horizon---before a late dense burst ($58.1\text{ notes/s}$ over the final $50$ notes, $59.2\%$ zero-$\Delta t$) clips the $400$-note cap.
 
 \begin{figure}[t]
-    \centering
-    \includegraphics[width=\textwidth]{figures/fig2_temp_guardrail.pdf}
-    \caption{Temperature scaling with ($\text{top-}p=0.95$) and without ($\text{top-}p=1.00$) nucleus truncation. Nucleus sampling preserves stability across all temperatures and curtails high-temperature tonal and pitch-range divergence.}
-    \label{fig:temp_guardrail}
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_rep_penalty_cliff.pdf}
+  \caption{Effect of windowed note-token repetition penalty at $T=0.6, \text{top-}p=0.95$. Even $\text{rp}=1.05$ sharply lowers scale coverage and widens pitch range; $\text{rp} \ge 1.10$ yields $33.3\%$ ($20/60$) $400$-note budget exceedances (plotted as ``Collapse Rate'').}
+  \label{fig:rep_cliff}
 \end{figure}
 
-\subsection{The Repetition-Penalty Breakdown Cliff}
-A natural practitioner instinct when observing low-temperature looping at $T=0.6$ is to add a repetition penalty. Figure~\ref{fig:rep_cliff} reveals that this heuristic fails catastrophically in symbolic music. Even a minimal penalty ($\text{rp}=1.05$) causes scale consistency to plummet from $0.989$ to $0.711$, drives pitch-class entropy to $3.43\text{ bits}$ (approaching the $3.585$-bit chromatic uniform ceiling), expands pitch range to $65.8$ semitones, and triggers $8.3\%$ time-freeze collapse plus $5.0\%$ premature silence. At $\text{rp}=1.10$ and $1.20$, exactly one-third ($33.3\%$, $20/60$) of generations hit the $400$-note collapse cutoff, while surviving outputs exhibit hyper-dense bursts ($7.49$--$7.61\text{ notes/s}$).
-
-Why does text-style repetition penalty break symbolic music? Unlike natural language, where penalizing recent words nudges a model toward synonyms, tonal music legitimately repeats the same $7$ diatonic pitch classes across dozens of consecutive notes. Penalizing recent note tokens forces the model out of key and into extreme registers; once the context drifts far outside the training distribution, predicted inter-onset intervals shrink toward zero, precipitating time-freeze collapse. Interestingly, $\text{Rep}_4$ rebounds from $0.060$ ($\text{rp}=1.05$) to $0.162$ ($\text{rp}=1.10$), reflecting erratic boundary oscillation once tokens age out of the $32$-note penalty window.
+\subsection{High-Temperature Nucleus Truncation}
+Comparing $\text{top-}p=0.95$ against untruncated sampling ($\text{top-}p=1.00$) at $T=1.5$ shows clear distributional stabilization (Figure~\ref{fig:temp_guardrail}, Table~\ref{tab:contrasts}). Omitting nucleus truncation significantly worsens aggregate distance ($\Delta D = +0.684$, CI $[+0.461, +0.935]$), expands paired pitch range by $+17.85$ semitones (CI $[+11.58, +24.43]$), lowers note density by $1.42\text{ s}^{-1}$ (CI $[-1.83, -1.00]$), and modestly reduces scale coverage ($-0.023$, CI $[-0.045, -0.002]$). Simultaneously, \texttt{T1.5\_p1.00} exhibits higher paired groove consistency ($+0.081$, CI $[+0.056, +0.108]$) despite very sparse notes ($3.49\text{ s}^{-1}$); while shared empty bins are a plausible sparsity artifact, quantifying the exact sparsity contribution requires controlled thinning tests or nonempty-bin metrics.
 
 \begin{figure}[t]
-    \centering
-    \includegraphics[width=\textwidth]{figures/fig3_rep_penalty_cliff.pdf}
-    \caption{Effect of note-slot repetition penalty at $T=0.6, \text{top-}p=0.95$. Even $\text{rp}=1.05$ induces severe tonal collapse and register explosion; $\text{rp} \ge 1.10$ causes a $33.3\%$ time-freeze collapse rate.}
-    \label{fig:rep_cliff}
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_temp_guardrail.pdf}
+  \caption{Temperature sweep with ($\text{top-}p=0.95$) and without ($\text{top-}p=1.00$) nucleus truncation. Truncation curbs high-temperature pitch-range and tonal divergence; the ``Collapse Rate'' axis denotes $400$-note budget exceedances.}
+  \label{fig:temp_guardrail}
 \end{figure}
 
-\subsection{Empirical Decoding Recipe}
-Distilling our $680$-sample benchmark, Table~\ref{tab:recipe} provides an actionable SOP for practitioners deploying arrival-time symbolic music Transformers.
+\subsection{Candidate Operating Points and Aggregate Metric Sensitivity}
+Within the $\text{top-}p=0.95$ sweep, low temperatures ($T \le 0.8$) and \texttt{greedy} preserve high scale coverage ($\ge 0.981$) but suffer severe local duplication ($\text{Rep}_4 = 0.250$--$0.535$) and $3.3\%$--$5.0\%$ insufficient-note outputs. Raising temperature to $T=1.2$ achieves $100\%$ valid outputs, $0/60$ exceedances, and $D=0.477$ (CI $[0.409, 0.800]$). However, untruncated $T=1.0$ achieves the lowest overall conditional distance ($D=0.418$, CI $[0.381, 0.692]$) with one observed exceedance ($1/60$; cluster CI $[0.0\%, 5.0\%]$). Crucially, their paired distance contrast ($\Delta D = +0.059$, CI $[-0.108, +0.283]$) and all six paired feature intervals span zero (Table~\ref{tab:contrasts}). Thus, current data cannot statistically distinguish these two operating points on descriptive proximity; the practical distinction rests on a single observed budget exceedance, which is insufficient to establish a reliability guarantee.
+
+Component decomposition and leave-one-metric-out sensitivity analyses highlight an essential methodological caution for composite metrics like $D$. Because reference $\text{Rep}_4$ has very low variance ($s = 0.013$), standardized $\text{Rep}_4$ distance dominates low-temperature configurations, accounting for $89.6\%$ of \texttt{greedy}'s total standardized distance ($42.149 / 47.037$), $87.0\%$ of \texttt{T0.6\_p0.95}, and $83.5\%$ of \texttt{T0.8\_p0.95}. Omitting $\text{Rep}_4$ drops \texttt{greedy}'s $D$ from $7.840$ to $0.978$ (improving its rank from 12th to 6th). Conversely, under penalized configurations ($\text{rp} \ge 1.05$), scale coverage is the single largest contributor ($35.8\%$--$44.4\%$). Across all six leave-one-metric-out subsets, \texttt{T1.0\_p1.00} remains rank~1 in conditional $D$ (ignoring failure cost), while \texttt{T1.2\_p0.95} ranks~2nd in five subsets and 3rd when $\text{Rep}_4$ is omitted. Aggregate scores must therefore always be read alongside per-feature profiles and failure rates.
+
+\subsection{Scoped Practical Guidance}
+Table~\ref{tab:recipe} summarizes model-specific decoding trade-offs for \texttt{music-small-800k} under our $8\text{ s} \rightarrow 16\text{ s}$ pop-piano continuation protocol.
 
 \begin{table}[htbp]
 \centering
-\caption{Recommended decoding recipe distilled from our empirical sweep on \texttt{music-small-800k}.}
+\caption{Scoped decoding guidance on \texttt{music-small-800k}. Recommendations reflect descriptive statistics, cluster bootstrap intervals, and observed budget completion rather than blinded perceptual evaluation.}
 \label{tab:recipe}
 \renewcommand{\arraystretch}{1.15}
 \begin{tabularx}{\textwidth}{l l X}
 \toprule
-Use Case / Objective & Recommended Setting & Expected Behavior \& Trade-off \\
+Objective / Use Case & Candidate Setting & Observed Behavior \& Trade-Off \\
 \midrule
-Balanced human-like continuation (Default) & $T=1.2,\ \text{top-}p=0.95,\ \text{rp}=1.0$ & $0\%$ collapse, $W_1=0.477$, $\text{Rep}_4=0.007$ \\
-Conservative, strict-key accompaniment & $T=1.0,\ \text{top-}p=0.95,\ \text{rp}=1.0$ & $0\%$ collapse, $\text{SC}=0.986$, mild motif reuse \\
-Closest raw distribution (with retry logic) & $T=1.0,\ \text{top-}p=1.00,\ \text{rp}=1.0$ & Lowest $W_1=0.418$; requires cutoff for $1.7\%$ collapse \\
-Avoid & \texttt{greedy} or $T \le 0.8$ & Severe looping ($\text{Rep}_4 = 25\%$--$54\%$) \\
-Do not use & Note-slot $\text{rp} \ge 1.05$ & Tonal breakdown and up to $33.3\%$ time-freeze collapse \\
+Zero-exceedance candidate & $T=1.2,\ \text{top-}p=0.95,\ \text{rp}=1.0$ & $0/60$ exceedances, $100\%$ valid, $D=0.477$ ($[0.409, 0.800]$), $\text{Rep}_4=0.007$ \\
+Competing low-$D$ candidate & $T=1.0,\ \text{top-}p=1.00,\ \text{rp}=1.0$ & Lowest conditional $D=0.418$ ($[0.381, 0.692]$), indistinguishable from above on $D$, $1/60$ exceedance \\
+Higher scale-coverage option & $T=1.0,\ \text{top-}p=0.95,\ \text{rp}=1.0$ & $0/60$ exceedances, $\text{SC}=0.986$, mild local reuse ($\text{Rep}_4=0.050$) \\
+Avoid for open-ended continuation & \texttt{greedy} or $T \le 0.8$ & Heavy local duplication ($\text{Rep}_4 = 25\%$--$54\%$) and $3.3\%$--$5.0\%$ insufficient-note outputs \\
+Use with caution (avoid at low $T$) & Windowed note-slot $\text{rp} \ge 1.05$ & Significant SC drop ($-0.266$) and up to $33.3\%$ ($20/60$) budget exceedances at $T=0.6$ \\
 \bottomrule
 \end{tabularx}
 \end{table}
 \FloatBarrier
 
 \section{Limitations and Conclusion}
-\paragraph{Limitations.}
-This study has three main boundaries. First, all experiments use a single model architecture (\texttt{music-small-800k}, arrival-time tokenization) and a single genre (pop piano from POP909); multi-instrument orchestration or REMI-based models may exhibit slightly shifted optimal temperatures, though the underlying tonal-vocabulary conflict with repetition penalties should generalize. Second, our evaluation relies on objective statistical descriptors and qualitative listening inspection rather than a large-scale double-blind human listening study; as demonstrated by the groove-consistency sparsity artifact at \texttt{T1.5\_p1.00}, objective metrics must always be interpreted jointly. Third, we tested only token-level repetition penalty rather than music-specific structural regularizers (e.g., bar-level motif penalties).
+\paragraph{Limitations and Verification Priorities.}
+First, this exploratory study examines one checkpoint (\texttt{music-small-800k}), $20$ fixed POP909 prompts, and a $16\text{ s}$ horizon, selecting and evaluating operating points on the same prompt set; a disjoint confirmation set and cross-model checks (e.g., beat-based REMI or multi-instrument models) are needed to assess generalization. Second, our song-cluster bootstrap and sensitivity analyses verify the internal aggregation of the recorded CSV logs, and our targeted GPU traces verify baseline parity, low-temperature nucleus saturation, and pre-abort dense-stacking dynamics on representative prompts (Section~4.1); however, exhaustive MIDI-level metric recomputation across all $680$ outputs, full-corpus pre-abort logging across every exceeded run, and blinded perceptual listening evaluations remain outside the current scope. Third, repetition penalties were evaluated only in a $32$-note windowed note-slot form at $T=0.6$; moderate-temperature penalty sweeps remain future work.
 
 \paragraph{Conclusion.}
-Decoding hyperparameters are not interchangeable between text and symbolic music. Across $680$ controlled MIDI continuations, we demonstrated that calibrated temperature ($T \in [1.0, 1.2]$) paired with nucleus sampling ($\text{top-}p = 0.95$) reliably matches human statistical distributions with zero failures, whereas transferring token-level repetition penalties from LLMs induces tonal breakdown and severe time-freeze collapse.
+Across $680$ continuation attempts on \texttt{music-small-800k}, we observed four scoped decoding behaviors: windowed note-token repetition penalties at $T=0.6$ substantially reduce scale coverage and raise note-budget exceedances to $33.3\%$; nucleus truncation ($\text{top-}p=0.95$) significantly stabilizes pitch range and distributional deviation at $T=1.5$; the leading conditional-distance setting ($T=1.0, \text{top-}p=1.00$) and zero-exceedance candidate ($T=1.2, \text{top-}p=0.95$) are statistically indistinguishable on $D$ while differing by one observed exceedance; and standardized aggregate distances are highly sensitive to low-variance reference features such as $\text{Rep}_4$. Together, these findings motivate event-level failure logging and per-feature reporting in future symbolic music decoding benchmarks.
 
 \paragraph{AI Usage Statement.}
-Large language models (Gemini) were used during this project for research scoping, structuring Python evaluation and Colab batch-inference scripts, debugging an unexpected infinite-loop memory exhaustion encountered during pilot testing, drafting initial LaTeX boilerplate, and refining English academic phrasing. All experimental design decisions, listening verification of generated audio samples, identification of the time-freeze collapse and groove-sparsity phenomena, statistical verification against raw CSV outputs, and final claims in this paper were reviewed, validated, and approved by the author.
+Two large language models assisted this work under the author's direction. Gemini assisted with project scoping, Python and Colab script development (for both the main evaluation pipeline and the targeted GPU trace diagnostics in Section~4.1), early pilot debugging, and LaTeX drafting and language editing. Perplexity assisted with static code review, literature cross-checking, CSV-level song-cluster bootstrap and sensitivity reanalysis, and refining claim scope and metric definitions. While targeted diagnostic traces were executed on GPU to verify baseline parity, nucleus saturation, and pre-abort onset trajectories on representative prompts, the full $680$-attempt benchmark and full-corpus MIDI metric extraction were not rerun. The author ran the GPU inference and diagnostic scripts, conducted the informal listening checks, verified all reported numbers against the raw logs, and takes full responsibility for all claims.
 
 \bibliographystyle{unsrtnat}
 \bibliography{references}

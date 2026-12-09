@@ -1,0 +1,12 @@
+{
+  "rows": 700,
+  "songs": 20,
+  "duplicate_keys": 0,
+  "rp110_rp120_validboth": 40,
+  "rp110_rp120_identical_6metrics": 31,
+  "rp110_rp120_same_failure_flags": 60,
+  "bootstrap_replicates_D": 1000,
+  "bootstrap_seed": 2026,
+  "reference_scaling": "fixed original 20-song sample SD",
+  "cluster_unit": "song; all seeds retained; references resampled using same song indices"
+}
